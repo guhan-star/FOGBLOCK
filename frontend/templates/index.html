@@ -1,0 +1,436 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>FOGBLOCK — Smart Mine Haul Road Safety</title>
+
+  <!-- Leaflet & Leaflet.Draw -->
+  <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
+  <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet.draw/1.0.4/leaflet.draw.css" />
+
+  <!-- Custom Industrial Theme -->
+  <link rel="stylesheet" href="/static/css/styles.css" />
+</head>
+<body>
+  <div class="app-shell">
+    <!-- Sidebar -->
+    <aside class="sidebar" id="sidebar">
+      <div class="brand">
+        <div class="brand-logo">🛡️</div>
+        <div>
+          <div class="brand-title">FOGBLOCK</div>
+          <div class="brand-sub">Mine Haul Road Safety</div>
+        </div>
+      </div>
+
+      <nav class="nav-menu" id="nav-menu">
+        <button class="nav-item active" data-page="dashboard">📊 Dashboard</button>
+        <button class="nav-item" data-page="live-map">🗺️ Live Map</button>
+        <button class="nav-item" data-page="truck-monitoring">🚚 Truck Monitoring</button>
+        <button class="nav-item" data-page="block-management">🛣️ Road Block Management</button>
+        <button class="nav-item" data-page="geofence-management">🚧 Geofence Management</button>
+        <button class="nav-item" data-page="env-monitoring">🌡️ Environmental Monitoring</button>
+        <button class="nav-item" data-page="alert-history">🚨 Alert History</button>
+        <button class="nav-item" data-page="system-config">⚙️ System Configuration</button>
+      </nav>
+
+      <div class="sidebar-footer">
+        <div class="conn-row"><span>Backend API</span><span id="sb-backend-badge" class="badge badge-offline">OFFLINE</span></div>
+        <div class="conn-row"><span>Socket.IO</span><span id="sb-ws-badge" class="badge badge-offline">DISCONNECTED</span></div>
+        <div class="conn-row"><span>Truck Node</span><span id="sb-truck-badge" class="badge badge-offline">OFFLINE</span></div>
+        <div class="conn-row"><span>Roadside Node</span><span id="sb-roadside-badge" class="badge badge-offline">OFFLINE</span></div>
+        <div class="clock-box" id="sb-clock">--:--:--</div>
+      </div>
+    </aside>
+
+    <!-- Main Content -->
+    <div class="main-wrap">
+      <header class="topbar">
+        <div class="topbar-left">
+          <button class="btn-icon" id="toggle-sidebar" title="Toggle Sidebar">☰</button>
+          <div>
+            <div class="breadcrumb">FOGBLOCK / <span id="topbar-breadcrumb">Dashboard</span></div>
+            <h1 class="page-title" id="topbar-title">Dashboard</h1>
+          </div>
+        </div>
+        <div class="topbar-right">
+          <div class="mode-switch">
+            <button class="btn-sm active-mode" id="btn-mode-real" onclick="setOperatingMode(false)">REAL MODE</button>
+            <button class="btn-sm" id="btn-mode-demo" onclick="setOperatingMode(true)">DEMO MODE</button>
+          </div>
+          <div class="status-pill"><span class="dot" id="sys-dot"></span> <span id="sys-status-text">CONNECTING</span></div>
+          <div class="meta-text">Updated: <code id="last-update-time">—</code></div>
+          <div class="meta-text" id="topbar-clock">—</div>
+        </div>
+      </header>
+
+      <div id="demo-global-banner" class="banner-demo hidden">
+        🧪 <b>DEMO MODE ACTIVE</b> — Simulated truck marker &amp; demo geofence alerts are isolated from real ESP32 hardware records.
+      </div>
+
+      <main class="content">
+        <!-- 1. DASHBOARD OVERVIEW -->
+        <section class="page active" id="page-dashboard">
+          <div class="kpi-grid kpi-6">
+            <div class="kpi-card"><div class="kpi-label">Total Trucks</div><div class="kpi-val" id="kpi-total-trucks">0</div></div>
+            <div class="kpi-card"><div class="kpi-label">Active Trucks</div><div class="kpi-val text-green" id="kpi-active-trucks">0</div></div>
+            <div class="kpi-card"><div class="kpi-label">Occupied Blocks</div><div class="kpi-val text-red" id="kpi-occupied-blocks">0</div></div>
+            <div class="kpi-card"><div class="kpi-label">Free Blocks</div><div class="kpi-val text-green" id="kpi-free-blocks">0</div></div>
+            <div class="kpi-card"><div class="kpi-label">Active Alerts</div><div class="kpi-val text-amber" id="kpi-active-alerts">0</div></div>
+            <div class="kpi-card"><div class="kpi-label">Roadside Online</div><div class="kpi-val text-cyan" id="kpi-roadside-online">0</div></div>
+          </div>
+
+          <div class="grid-2-1">
+            <div class="panel">
+              <div class="panel-header">
+                <h3>Live Mine Haul Road Map (OpenStreetMap)</h3>
+                <div class="btn-group">
+                  <span class="legend-inline">
+                    <span class="lg-dot green"></span>Free/Safe
+                    <span class="lg-dot red"></span>Occupied/Restricted
+                    <span class="lg-dot orange"></span>Warning
+                    <span class="lg-dot blue"></span>Live Truck
+                    <span class="lg-dot purple"></span>Selected/Exit
+                  </span>
+                  <button class="btn-sm" onclick="FogMap.toggleFullscreen('overview-map')">⛶ Fullscreen</button>
+                </div>
+              </div>
+              <div id="overview-map" class="map-box map-md"></div>
+              <div id="overview-gps-banner" class="banner-warn hidden">GPS LOST / NO FIX — Real truck marker hidden until valid GPS coordinates arrive.</div>
+            </div>
+
+            <div class="panel">
+              <div class="panel-header"><h3>Active Alerts</h3><button class="btn-sm" onclick="navigateTo('alert-history')">View All</button></div>
+              <div id="overview-alerts" class="scroll-list"></div>
+            </div>
+          </div>
+
+          <div class="grid-3">
+            <div class="panel">
+              <div class="panel-header"><h3>Truck Telemetry</h3><span id="ov-truck-status" class="badge badge-offline">OFFLINE</span></div>
+              <div id="overview-truck-panel" class="kv-grid"></div>
+            </div>
+            <div class="panel">
+              <div class="panel-header"><h3>Environmental Monitoring</h3><span id="ov-env-status" class="badge badge-offline">OFFLINE</span></div>
+              <div id="overview-env-panel" class="kv-grid"></div>
+            </div>
+            <div class="panel">
+              <div class="panel-header"><h3>Virtual Road Blocks</h3><button class="btn-sm" onclick="navigateTo('block-management')">Manage</button></div>
+              <div id="overview-blocks-panel" class="scroll-list-sm"></div>
+            </div>
+          </div>
+        </section>
+
+        <!-- 2. LIVE MAP PAGE -->
+        <section class="page" id="page-live-map">
+          <div class="grid-2-1">
+            <div class="panel">
+              <div class="panel-header">
+                <h3>Interactive Mine Haul Road &amp; Geofencing Map</h3>
+                <div class="btn-group">
+                  <span class="legend-inline">
+                    <span class="lg-dot green"></span>Safe/Free
+                    <span class="lg-dot orange"></span>Warning/Restrict
+                    <span class="lg-dot red"></span>Critical/Occupied
+                    <span class="lg-dot blue"></span>Live Truck
+                    <span class="lg-dot purple"></span>Selected
+                  </span>
+                  <button class="btn-sm" onclick="FogMap.toggleFullscreen('full-map')">⛶ Fullscreen</button>
+                </div>
+              </div>
+              <div id="full-map" class="map-box map-lg"></div>
+              <div id="full-map-gps-banner" class="banner-warn hidden">GPS LOST — Real truck coordinates unavailable.</div>
+            </div>
+
+            <div style="display:flex;flex-direction:column;gap:14px;">
+              <div class="panel">
+                <div class="panel-header"><h3>Selected Truck Info</h3></div>
+                <div id="map-selected-truck" class="kv-grid"></div>
+              </div>
+
+              <div class="panel" id="demo-control-panel">
+                <div class="panel-header"><h3>🧪 Geofencing Demo Controls</h3></div>
+                <p class="meta-text" style="margin-bottom:8px;">
+                  Switch to DEMO MODE and drag the purple marker on the map or run a scenario:
+                </p>
+                <div class="btn-group-wrap" style="margin-bottom:10px;">
+                  <button class="btn-primary" id="btn-demo-start" onclick="startDemoSim()">▶ Start</button>
+                  <button class="btn-sm" id="btn-demo-pause" onclick="pauseDemoSim()">⏸ Pause</button>
+                  <button class="btn-sm btn-danger" onclick="resetDemoSim()">↺ Reset</button>
+                  <button class="btn-sm" onclick="setupDemoZones()">+ Create Demo Zones</button>
+                </div>
+                <div class="form-stack">
+                  <button class="btn-sm" onclick="runDemoScenario('enter_safe')">1. Enter Safe Zone</button>
+                  <button class="btn-sm" onclick="runDemoScenario('approach_warning')">2. Approach Warning Zone</button>
+                  <button class="btn-sm" onclick="runDemoScenario('enter_restricted')">3. Enter Restricted Zone</button>
+                  <button class="btn-sm" onclick="runDemoScenario('leave_boundary')">4. Leave Exit Boundary</button>
+                  <button class="btn-sm" onclick="runDemoScenario('return_safe')">5. Return to Safe Zone</button>
+                  <button class="btn-sm btn-danger" onclick="runDemoScenario('gps_lost')">Simulate GPS Lost</button>
+                </div>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <!-- 3. TRUCK MONITORING PAGE -->
+        <section class="page" id="page-truck-monitoring">
+          <div class="panel">
+            <div class="panel-header">
+              <h3>Live Truck Node Telemetry</h3>
+              <select id="truck-select" class="input-ctrl"></select>
+            </div>
+            <div id="truck-detail-container"></div>
+          </div>
+          <div class="grid-3">
+            <div class="panel"><h4>Truck Speed (km/h)</h4><canvas id="chart-truck-speed"></canvas></div>
+            <div class="panel"><h4>Tilt Angle (Roll &amp; Pitch °)</h4><canvas id="chart-truck-tilt"></canvas></div>
+            <div class="panel"><h4>Obstacle Distance (cm)</h4><canvas id="chart-truck-dist"></canvas></div>
+          </div>
+        </section>
+
+        <!-- 4. ROAD BLOCK MANAGEMENT PAGE -->
+        <section class="page" id="page-block-management">
+          <div class="grid-2-1">
+            <div class="panel">
+              <div class="panel-header"><h3>Virtual 50m Road Blocks</h3></div>
+              <div class="table-wrap">
+                <table class="data-table" id="blocks-table">
+                  <thead>
+                    <tr>
+                      <th>Block ID</th><th>Name</th><th>Status</th><th>Occupied By</th><th>Length (m)</th><th>Updated</th><th>Actions</th>
+                    </tr>
+                  </thead>
+                  <tbody></tbody>
+                </table>
+              </div>
+            </div>
+
+            <div class="panel">
+              <div class="panel-header"><h3>Create / Update Road Block</h3></div>
+              <form id="block-form" class="form-stack">
+                <label>Block ID * <input type="text" id="blk-id" placeholder="e.g. B01" required /></label>
+                <label>Name * <input type="text" id="blk-name" placeholder="e.g. Haul Segment 01" required /></label>
+                <div class="grid-2">
+                  <label>Start Lat * <input type="number" step="any" id="blk-slat" required /></label>
+                  <label>Start Lon * <input type="number" step="any" id="blk-slon" required /></label>
+                  <label>End Lat * <input type="number" step="any" id="blk-elat" required /></label>
+                  <label>End Lon * <input type="number" step="any" id="blk-elon" required /></label>
+                </div>
+                <div class="grid-2">
+                  <label>Length (m) <input type="number" step="1" id="blk-len" value="50" /></label>
+                  <label>Status
+                    <select id="blk-status">
+                      <option value="FREE">FREE</option>
+                      <option value="OCCUPIED">OCCUPIED</option>
+                      <option value="RESTRICTED">RESTRICTED</option>
+                    </select>
+                  </label>
+                </div>
+                <label>Polygon JSON (optional — auto-filled if drawn on Live Map)
+                  <textarea id="blk-poly" rows="2" placeholder="[[lat, lon], ...]"></textarea>
+                </label>
+                <button type="submit" class="btn-primary">Save Virtual Block</button>
+              </form>
+            </div>
+          </div>
+        </section>
+
+        <!-- 5. GEOFENCE MANAGEMENT PAGE -->
+        <section class="page" id="page-geofence-management">
+          <div class="kpi-grid kpi-6" style="grid-template-columns: repeat(auto-fit, minmax(170px, 1fr));">
+            <div class="kpi-card"><div class="kpi-label">Total Geofences</div><div class="kpi-val" id="gf-kpi-total">0</div></div>
+            <div class="kpi-card"><div class="kpi-label">Active Geofences</div><div class="kpi-val text-cyan" id="gf-kpi-active">0</div></div>
+            <div class="kpi-card"><div class="kpi-label">Inside Permitted</div><div class="kpi-val text-green" id="gf-kpi-inside">0</div></div>
+            <div class="kpi-card"><div class="kpi-label">Outside Permitted</div><div class="kpi-val text-amber" id="gf-kpi-outside">0</div></div>
+            <div class="kpi-card"><div class="kpi-label">Active Violations</div><div class="kpi-val text-red" id="gf-kpi-violations">0</div></div>
+          </div>
+
+          <div class="grid-2-1">
+            <div class="panel">
+              <div class="panel-header">
+                <h3>Geofence Status &amp; Monitoring (Click row to zoom map)</h3>
+              </div>
+              <div class="table-wrap">
+                <table class="data-table" id="geofences-table">
+                  <thead>
+                    <tr>
+                      <th>Geofence</th><th>Type</th><th>Truck</th><th>Status</th><th>Last Event</th><th>Actions</th>
+                    </tr>
+                  </thead>
+                  <tbody></tbody>
+                </table>
+              </div>
+              <h4 style="margin-top:16px;">Geofence Event History</h4>
+              <div class="table-wrap">
+                <table class="data-table" id="geofence-events-table">
+                  <thead>
+                    <tr><th>Source</th><th>Time</th><th>Event</th><th>Geofence</th><th>Truck</th><th>Severity</th><th>Coords</th><th>Details</th></tr>
+                  </thead>
+                  <tbody></tbody>
+                </table>
+              </div>
+            </div>
+
+            <div class="panel">
+              <div class="panel-header"><h3>Create / Edit Geofence</h3></div>
+              <form id="geofence-form" class="form-stack">
+                <input type="hidden" id="gf-edit-id" />
+                <label>Geofence Name * <input type="text" id="gf-name" placeholder="e.g. North Pit Safe Zone" required /></label>
+                <div class="grid-2">
+                  <label>Category *
+                    <select id="gf-type">
+                      <option>Safe Zone</option>
+                      <option>Warning Zone</option>
+                      <option>Restricted Zone</option>
+                      <option>Exit Boundary</option>
+                      <option>Dangerous Slope Zone</option>
+                      <option>No-Entry Zone</option>
+                      <option>Speed-Limit Zone</option>
+                      <option>Loading Zone</option>
+                      <option>Unloading Zone</option>
+                      <option>Parking Zone</option>
+                      <option>General Safety Zone</option>
+                    </select>
+                  </label>
+                  <label>Shape *
+                    <select id="gf-shape" onchange="toggleGeofenceShapeFields()">
+                      <option value="polygon">Polygon</option>
+                      <option value="circle">Circle</option>
+                    </select>
+                  </label>
+                </div>
+                <div class="grid-2">
+                  <label>Severity
+                    <select id="gf-severity">
+                      <option value="INFO">INFO</option>
+                      <option value="WARNING">WARNING</option>
+                      <option value="CRITICAL">CRITICAL</option>
+                    </select>
+                  </label>
+                  <label>Speed Limit (km/h)
+                    <input type="number" step="1" id="gf-speed" placeholder="Optional" />
+                  </label>
+                </div>
+                <div id="gf-poly-wrap">
+                  <label>Polygon Coordinates [[lat, lon], ...]
+                    <textarea id="gf-poly" rows="4" placeholder="Draw on Live Map or paste [[lat, lon], ...]"></textarea>
+                  </label>
+                </div>
+                <div id="gf-circle-wrap" class="hidden">
+                  <div class="grid-2">
+                    <label>Center Lat <input type="number" step="any" id="gf-clat" /></label>
+                    <label>Center Lon <input type="number" step="any" id="gf-clon" /></label>
+                  </div>
+                  <label>Radius (metres) <input type="number" step="1" id="gf-radius" value="80" /></label>
+                </div>
+                <div class="btn-group">
+                  <button type="submit" class="btn-primary">Save Geofence</button>
+                  <button type="button" class="btn-sm" id="gf-reset-btn">Clear</button>
+                </div>
+              </form>
+            </div>
+          </div>
+        </section>
+
+        <!-- 6. ENVIRONMENTAL MONITORING PAGE -->
+        <section class="page" id="page-env-monitoring">
+          <div class="grid-2-1">
+            <div class="panel">
+              <div class="panel-header">
+                <h3>Roadside Environmental Node</h3>
+                <select id="roadside-select" class="input-ctrl"></select>
+              </div>
+              <div id="env-detail-container"></div>
+            </div>
+            <div class="panel">
+              <div class="panel-header"><h3>Set Roadside Node Map Location</h3></div>
+              <form id="roadside-loc-form" class="form-stack">
+                <label>Node ID * <input type="text" id="rs-loc-id" placeholder="Roadside node_id" required /></label>
+                <label>Label <input type="text" id="rs-loc-name" placeholder="e.g. Haul Gate Sensor 1" /></label>
+                <div class="grid-2">
+                  <label>Latitude * <input type="number" step="any" id="rs-loc-lat" required /></label>
+                  <label>Longitude * <input type="number" step="any" id="rs-loc-lon" required /></label>
+                </div>
+                <button type="submit" class="btn-primary">Save Node Location</button>
+              </form>
+            </div>
+          </div>
+          <div class="grid-3">
+            <div class="panel"><h4>Temperature (°C)</h4><canvas id="chart-env-temp"></canvas></div>
+            <div class="panel"><h4>Humidity (%)</h4><canvas id="chart-env-hum"></canvas></div>
+            <div class="panel"><h4>Light Intensity (%)</h4><canvas id="chart-env-light"></canvas></div>
+          </div>
+        </section>
+
+        <!-- 7. ALERT HISTORY PAGE -->
+        <section class="page" id="page-alert-history">
+          <div class="panel">
+            <div class="panel-header">
+              <h3>Alert History &amp; Acknowledgement</h3>
+              <div class="btn-group">
+                <select id="alert-filter-sev" class="input-ctrl">
+                  <option value="ALL">All Severities</option>
+                  <option value="CRITICAL">CRITICAL</option>
+                  <option value="WARNING">WARNING</option>
+                  <option value="INFO">INFO</option>
+                </select>
+                <a class="btn-sm" href="/export/alerts.csv" download>Export CSV</a>
+              </div>
+            </div>
+            <div class="table-wrap">
+              <table class="data-table" id="alerts-table">
+                <thead>
+                  <tr><th>ID</th><th>Source</th><th>Time</th><th>Severity</th><th>Node</th><th>Geofence</th><th>Category</th><th>Coords</th><th>Message</th><th>Status</th><th>Action</th></tr>
+                </thead>
+                <tbody></tbody>
+              </table>
+            </div>
+          </div>
+        </section>
+
+        <!-- 8. SYSTEM CONFIGURATION & ANALYTICS PAGE -->
+        <section class="page" id="page-system-config">
+          <div class="grid-2">
+            <div class="panel">
+              <div class="panel-header"><h3>System Diagnostics &amp; Configuration</h3></div>
+              <div id="sys-config-info" class="kv-grid"></div>
+              <p class="meta-text" style="margin-top:12px;">
+                Note: Dashboard alerts are monitoring and warning functions, not a certified physical vehicle interlock.
+              </p>
+            </div>
+            <div class="panel">
+              <div class="panel-header"><h3>Historical Data CSV Exports</h3></div>
+              <div class="btn-group-wrap">
+                <a class="btn-primary" href="/export/truck.csv" download>Export Truck History CSV</a>
+                <a class="btn-primary" href="/export/roadside.csv" download>Export Roadside History CSV</a>
+                <a class="btn-primary" href="/export/blocks.csv" download>Export Block Occupancy CSV</a>
+                <a class="btn-primary" href="/export/geofences.csv" download>Export Geofence Events CSV</a>
+                <a class="btn-primary" href="/export/alerts.csv" download>Export Alert History CSV</a>
+              </div>
+            </div>
+          </div>
+          <div class="grid-2">
+            <div class="panel"><h4>Alert Frequency by Severity</h4><canvas id="chart-alert-freq"></canvas></div>
+            <div class="panel"><h4>Block Utilization</h4><canvas id="chart-block-util"></canvas></div>
+          </div>
+        </section>
+      </main>
+    </div>
+  </div>
+
+  <!-- Toast Notification Container -->
+  <div id="toast-container" class="toast-container"></div>
+
+  <!-- Libraries -->
+  <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet.draw/1.0.4/leaflet.draw.js"></script>
+  <script src="https://cdn.socket.io/4.7.5/socket.io.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.3/dist/chart.umd.min.js"></script>
+
+  <!-- App Scripts -->
+  <script src="/static/js/map.js"></script>
+  <script src="/static/js/charts.js"></script>
+  <script src="/static/js/app.js"></script>
+</body>
+</html>

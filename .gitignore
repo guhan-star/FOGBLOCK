@@ -1,0 +1,29 @@
+# Virtual environments
+.venv/
+venv/
+env/
+
+# Python caches & test artifacts
+__pycache__/
+*.py[cod]
+*$py.class
+.pytest_cache/
+
+# Runtime SQLite database & logs
+data/*.db
+data/*.db-wal
+data/*.db-shm
+data/logs/
+*.log
+
+# Secrets & environment files
+.env
+.env.*
+esp32/truck_node/secrets.h
+esp32/roadside_node/secrets.h
+
+# IDE / OS
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
