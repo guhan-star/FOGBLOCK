@@ -199,3 +199,93 @@ def test_circular_geofences_and_demo_mode_isolation(client):
     r_reset = client.post("/demo/reset", json={})
     assert r_reset.status_code == 200
     assert r_reset.get_json()["demo"]["truck"]["status"] == "NORMAL"
+
+
+def test_boundary_point_hysteresis_and_gps_recovery(tmp_path: Path):
+    from backend.database import DatabaseManager
+    from backend.geofencing import GeofenceManager, point_in_polygon
+
+    poly = [
+        [11.6640, 78.1450],
+        [11.6640, 78.1460],
+        [11.6650, 78.1460],
+        [11.6650, 78.1450],
+    ]
+    # Point directly on polygon edge & vertex must be inside
+    assert point_in_polygon(11.6640, 78.1455, poly) is True
+    assert point_in_polygon(11.6640, 78.1450, poly) is True
+
+    db = DatabaseManager(db_path=tmp_path / "hysteresis.db")
+    gm = GeofenceManager(db=db, hysteresis_m=3.0, gps_loss_timeout_s=0.0)
+    gm.create_geofence("Slope Zone", "Warning Zone", "WARNING", polygon=poly)
+
+    # Enter zone
+    evs1 = gm.evaluate_truck({"node_id": "1809814668", "gps_fix": True, "latitude": 11.6645, "longitude": 78.1455})
+    assert any(e["event_type"] == "GEOFENCE_ENTER" for e in evs1)
+
+    # Small 1m fluctuation just outside 11.6640 (~0.00001 deg = 1.1m) -> hysteresis keeps truck inside (no exit)
+    evs2 = gm.evaluate_truck({"node_id": "1809814668", "gps_fix": True, "latitude": 11.66399, "longitude": 78.1455})
+    assert evs2 == []
+
+    # Move > 5m outside (~0.00006 deg = 6.6m) -> triggers GEOFENCE_EXIT
+    evs3 = gm.evaluate_truck({"node_id": "1809814668", "gps_fix": True, "latitude": 11.66394, "longitude": 78.1455})
+    assert any(e["event_type"] == "GEOFENCE_EXIT" for e in evs3)
+
+    # GPS loss -> triggers GPS_LOST_GEOFENCE once, preserves last valid GPS
+    evs_lost1 = gm.evaluate_truck({"node_id": "1809814668", "gps_fix": False})
+    assert any(e["event_type"] == "GPS_LOST_GEOFENCE" for e in evs_lost1)
+    evs_lost2 = gm.evaluate_truck({"node_id": "1809814668", "gps_fix": False})
+    assert evs_lost2 == []
+    last_gps = gm.get_last_valid_gps("1809814668")
+    assert last_gps is not None and last_gps["latitude"] == pytest.approx(11.66394)
+
+    # GPS recovery -> triggers GPS_RECOVERED and resumes monitoring
+    evs_rec = gm.evaluate_truck({"node_id": "1809814668", "gps_fix": True, "latitude": 11.6645, "longitude": 78.1455})
+    assert any(e["event_type"] == "GPS_RECOVERED" for e in evs_rec)
+    assert any(e["event_type"] == "GEOFENCE_ENTER" for e in evs_rec)
+
+
+def test_restart_persistence_and_duplicate_demo_zones(tmp_path: Path):
+    db_file = tmp_path / "restart.db"
+    app1 = create_app(db_path=db_file, stale_seconds=10.0, api_token="")
+    with app1.test_client() as c1:
+        # Duplicate demo zones prevention
+        r1 = c1.post("/demo/zones", json={})
+        assert r1.status_code == 200
+        assert len(r1.get_json()["created"]) == 4
+
+        r2 = c1.post("/demo/zones", json={})
+        assert r2.status_code == 200
+        assert len(r2.get_json()["created"]) == 0
+        assert len(r2.get_json()["skipped"]) == 4
+
+        # Real truck enters Demo Restricted Zone before restart
+        t1 = c1.post("/truck", json={"node_id": 1809814668, "gps_fix": True, "latitude": 11.6655, "longitude": 78.1472})
+        assert any(e["event_type"] == "RESTRICTED_ZONE_ENTRY" for e in t1.get_json()["geofence_events"])
+
+    # Simulate application restart on the same SQLite DB
+    app2 = create_app(db_path=db_file, stale_seconds=10.0, api_token="")
+    with app2.test_client() as c2:
+        t2 = c2.post("/truck", json={"node_id": 1809814668, "gps_fix": True, "latitude": 11.6655, "longitude": 78.1472})
+        # Must NOT emit duplicate RESTRICTED_ZONE_ENTRY after restart
+        assert t2.get_json()["geofence_events"] == []
+
+
+def test_hardware_documentation_and_svg_diagrams(client):
+    import xml.etree.ElementTree as ET
+
+    index_resp = client.get("/")
+    assert index_resp.status_code == 200
+    assert b"Hardware Documentation" in index_resp.data
+
+    diagrams = (
+        "truck-node-circuit.svg",
+        "roadside-node-circuit.svg",
+        "power-distribution.svg",
+        "system-architecture.svg",
+    )
+    for name in diagrams:
+        resp = client.get(f"/docs/hardware/diagrams/{name}")
+        assert resp.status_code == 200
+        assert b"<svg" in resp.data
+        ET.fromstring(resp.data.decode("utf-8"))

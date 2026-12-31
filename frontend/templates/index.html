@@ -33,6 +33,7 @@
         <button class="nav-item" data-page="env-monitoring">🌡️ Environmental Monitoring</button>
         <button class="nav-item" data-page="alert-history">🚨 Alert History</button>
         <button class="nav-item" data-page="system-config">⚙️ System Configuration</button>
+        <button class="nav-item" data-page="hardware-docs">🔌 Hardware Documentation</button>
       </nav>
 
       <div class="sidebar-footer">
@@ -166,7 +167,8 @@
                   <button class="btn-sm" onclick="runDemoScenario('enter_restricted')">3. Enter Restricted Zone</button>
                   <button class="btn-sm" onclick="runDemoScenario('leave_boundary')">4. Leave Exit Boundary</button>
                   <button class="btn-sm" onclick="runDemoScenario('return_safe')">5. Return to Safe Zone</button>
-                  <button class="btn-sm btn-danger" onclick="runDemoScenario('gps_lost')">Simulate GPS Lost</button>
+                  <button class="btn-sm btn-danger" onclick="runDemoScenario('gps_lost')">6. Simulate GPS Loss</button>
+                  <button class="btn-sm" onclick="runDemoScenario('recover_gps')">7. Recover GPS</button>
                 </div>
               </div>
             </div>
@@ -415,7 +417,95 @@
             <div class="panel"><h4>Block Utilization</h4><canvas id="chart-block-util"></canvas></div>
           </div>
         </section>
+
+        <!-- 9. HARDWARE DOCUMENTATION PAGE -->
+        <section class="page" id="page-hardware-docs">
+          <div class="grid-2">
+            <div class="panel">
+              <div class="panel-header"><h3>Truck Node — ESP32 (30-Pin) Pinout</h3><span class="badge badge-info">POST /truck</span></div>
+              <div class="table-wrap">
+                <table class="data-table">
+                  <thead><tr><th>Component</th><th>Pin</th><th>ESP32 GPIO</th><th>Notes</th></tr></thead>
+                  <tbody>
+                    <tr><td>GPS (NEO-6M)</td><td>TX</td><td><code>GPIO 26 (RX2)</code></td><td>UART2 RX</td></tr>
+                    <tr><td>GPS (NEO-6M)</td><td>RX</td><td><code>GPIO 27 (TX2)</code></td><td>UART2 TX</td></tr>
+                    <tr><td>MPU6050</td><td>SDA / SCL</td><td><code>GPIO 21 / 22</code></td><td>Shared I2C (0x68 — verify)</td></tr>
+                    <tr><td>OLED Display</td><td>SDA / SCL</td><td><code>GPIO 21 / 22</code></td><td>Shared I2C (0x3C configurable)</td></tr>
+                    <tr><td>HC-SR04</td><td>TRIG</td><td><code>GPIO 5</code></td><td>Digital Output</td></tr>
+                    <tr><td>HC-SR04</td><td>ECHO</td><td><code>GPIO 18</code></td><td>5V→3.3V Voltage Divider</td></tr>
+                    <tr><td>Red LED</td><td>Anode (330Ω)</td><td><code>GPIO 33</code></td><td>Cathode → GND</td></tr>
+                    <tr><td>Yellow LED</td><td>Anode (330Ω)</td><td><code>GPIO 32</code></td><td>Cathode → GND</td></tr>
+                    <tr><td>Green LED</td><td>Anode (330Ω)</td><td><code>GPIO 25</code></td><td>Cathode → GND</td></tr>
+                  </tbody>
+                </table>
+              </div>
+            </div>
+
+            <div class="panel">
+              <div class="panel-header"><h3>Roadside Node — ESP32 (38-Pin) Pinout</h3><span class="badge badge-normal">POST /roadside</span></div>
+              <div class="table-wrap">
+                <table class="data-table">
+                  <thead><tr><th>Component</th><th>Pin</th><th>ESP32 GPIO</th><th>Notes</th></tr></thead>
+                  <tbody>
+                    <tr><td>DHT22</td><td>DATA</td><td><code>GPIO 14</code></td><td>10kΩ pull-up to 3.3V (bare sensor)</td></tr>
+                    <tr><td>LDR Module</td><td>AO</td><td><code>GPIO 34</code></td><td>ADC1 input (verify AO ≤ 3.3V)</td></tr>
+                    <tr><td>White LED</td><td>Anode (330Ω)</td><td><code>GPIO 25</code></td><td>Cathode → GND</td></tr>
+                    <tr><td>Red System LED</td><td>Anode (330Ω)</td><td><code>GPIO 26</code></td><td>Cathode → GND</td></tr>
+                  </tbody>
+                </table>
+              </div>
+              <div class="banner-warn" style="margin-top:12px;">
+                ⚠️ <b>Electrical Precautions:</b> Never connect a 5V signal directly to an ESP32 GPIO (3.3V max). Verify HC-SR04 ECHO voltage divider, LDR 3.3V supply, I2C addresses, and capacitor polarity physically before power-on.
+              </div>
+            </div>
+          </div>
+
+          <div class="grid-2">
+            <div class="panel">
+              <div class="panel-header">
+                <h3>Truck Node Circuit Diagram</h3>
+                <button class="btn-sm" onclick="openDiagramModal('/docs/hardware/diagrams/truck-node-circuit.svg', 'Truck Node Circuit Diagram (ESP32 30-Pin)')">🔍 Full Size</button>
+              </div>
+              <img src="/docs/hardware/diagrams/truck-node-circuit.svg" alt="Truck Node Circuit" class="hw-diagram-img" onclick="openDiagramModal(this.src, 'Truck Node Circuit Diagram')" />
+            </div>
+
+            <div class="panel">
+              <div class="panel-header">
+                <h3>Roadside Node Circuit Diagram</h3>
+                <button class="btn-sm" onclick="openDiagramModal('/docs/hardware/diagrams/roadside-node-circuit.svg', 'Roadside Node Circuit Diagram (ESP32 38-Pin)')">🔍 Full Size</button>
+              </div>
+              <img src="/docs/hardware/diagrams/roadside-node-circuit.svg" alt="Roadside Node Circuit" class="hw-diagram-img" onclick="openDiagramModal(this.src, 'Roadside Node Circuit Diagram')" />
+            </div>
+
+            <div class="panel">
+              <div class="panel-header">
+                <h3>Power Distribution &amp; Protection</h3>
+                <button class="btn-sm" onclick="openDiagramModal('/docs/hardware/diagrams/power-distribution.svg', 'Power Distribution & Protection Diagram')">🔍 Full Size</button>
+              </div>
+              <img src="/docs/hardware/diagrams/power-distribution.svg" alt="Power Distribution" class="hw-diagram-img" onclick="openDiagramModal(this.src, 'Power Distribution & Protection')" />
+            </div>
+
+            <div class="panel">
+              <div class="panel-header">
+                <h3>Complete System Architecture</h3>
+                <button class="btn-sm" onclick="openDiagramModal('/docs/hardware/diagrams/system-architecture.svg', 'Complete System Architecture')">🔍 Full Size</button>
+              </div>
+              <img src="/docs/hardware/diagrams/system-architecture.svg" alt="System Architecture" class="hw-diagram-img" onclick="openDiagramModal(this.src, 'Complete System Architecture')" />
+            </div>
+          </div>
+        </section>
       </main>
+    </div>
+  </div>
+
+  <!-- Diagram Zoom Modal -->
+  <div id="diagram-modal" class="diagram-modal hidden" onclick="closeDiagramModal()">
+    <div class="diagram-modal-inner" onclick="event.stopPropagation()">
+      <div class="panel-header">
+        <h3 id="diagram-modal-title">Diagram</h3>
+        <button class="btn-sm btn-danger" onclick="closeDiagramModal()">✕ Close</button>
+      </div>
+      <img id="diagram-modal-img" src="" alt="Full Size Diagram" style="width:100%;height:auto;border-radius:8px;" />
     </div>
   </div>
 

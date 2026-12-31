@@ -1,9 +1,17 @@
-"""Geographic polygon & circular GPS Geofencing engine for FOGBLOCK."""
+"""Geographic polygon & circular GPS Geofencing engine for FOGBLOCK.
+
+Includes:
+- Consistent boundary-on-edge point-in-polygon detection
+- Configurable exit hysteresis (prevents GPS jitter flapping)
+- GPS loss & recovery detection with stale last-known coordinate preservation
+- SQLite-persisted truck geofence state across server restarts
+"""
 
 from __future__ import annotations
 
 import json
 import math
+import os
 import threading
 import time
 from typing import Any
@@ -32,8 +40,27 @@ def haversine_m(lat1: float, lon1: float, lat2: float, lon2: float) -> float:
     return 2.0 * r * math.atan2(math.sqrt(a), math.sqrt(max(0.0, 1.0 - a)))
 
 
+def _point_on_segment(
+    lat: float,
+    lon: float,
+    a_lat: float,
+    a_lon: float,
+    b_lat: float,
+    b_lon: float,
+    eps: float = 1e-9,
+) -> bool:
+    """Return True if (lat, lon) lies directly on segment (a -> b) within tolerance."""
+    cross = (lat - a_lat) * (b_lon - a_lon) - (lon - a_lon) * (b_lat - a_lat)
+    if abs(cross) > eps * max(1.0, abs(b_lat - a_lat) + abs(b_lon - a_lon)):
+        return False
+    if min(a_lat, b_lat) - eps <= lat <= max(a_lat, b_lat) + eps:
+        if min(a_lon, b_lon) - eps <= lon <= max(a_lon, b_lon) + eps:
+            return True
+    return False
+
+
 def point_in_polygon(lat: float, lon: float, polygon: list[list[float]]) -> bool:
-    """Ray-casting point-in-polygon check for (lat, lon) against [[lat, lon], ...]."""
+    """Ray-casting point-in-polygon check; points on edges/vertices count as inside."""
     n = len(polygon)
     if n < 3:
         return False
@@ -42,6 +69,8 @@ def point_in_polygon(lat: float, lon: float, polygon: list[list[float]]) -> bool
     for i in range(n):
         yi, xi = float(polygon[i][0]), float(polygon[i][1])
         yj, xj = float(polygon[j][0]), float(polygon[j][1])
+        if _point_on_segment(lat, lon, yi, xi, yj, xj):
+            return True
         intersect = ((yi > lat) != (yj > lat)) and (
             lon < (xj - xi) * (lat - yi) / ((yj - yi) if abs(yj - yi) > 1e-12 else 1e-12) + xi
         )
@@ -51,7 +80,32 @@ def point_in_polygon(lat: float, lon: float, polygon: list[list[float]]) -> bool
     return inside
 
 
+def _point_to_segment_distance_m(
+    lat: float,
+    lon: float,
+    a_lat: float,
+    a_lon: float,
+    b_lat: float,
+    b_lon: float,
+) -> float:
+    """Approximate minimum distance in metres from (lat, lon) to segment AB."""
+    cos_lat = max(0.1, math.cos(math.radians((a_lat + b_lat) / 2.0)))
+    ax, ay = a_lon * 111320.0 * cos_lat, a_lat * 110540.0
+    bx, by = b_lon * 111320.0 * cos_lat, b_lat * 110540.0
+    px, py = lon * 111320.0 * cos_lat, lat * 110540.0
+
+    dx, dy = bx - ax, by - ay
+    len_sq = dx * dx + dy * dy
+    if len_sq < 1e-9:
+        return math.hypot(px - ax, py - ay)
+    t = max(0.0, min(1.0, ((px - ax) * dx + (py - ay) * dy) / len_sq))
+    proj_x = ax + t * dx
+    proj_y = ay + t * dy
+    return math.hypot(px - proj_x, py - proj_y)
+
+
 def distance_to_polygon_m(lat: float, lon: float, polygon: list[list[float]]) -> float:
+    """Return 0.0 if inside/on polygon, else minimum distance in metres to its edges."""
     if not polygon:
         return float("inf")
     if point_in_polygon(lat, lon, polygon):
@@ -59,17 +113,26 @@ def distance_to_polygon_m(lat: float, lon: float, polygon: list[list[float]]) ->
     min_d = float("inf")
     n = len(polygon)
     for i in range(n):
-        p_lat, p_lon = float(polygon[i][0]), float(polygon[i][1])
-        d = haversine_m(lat, lon, p_lat, p_lon)
+        a_lat, a_lon = float(polygon[i][0]), float(polygon[i][1])
+        b_lat, b_lon = float(polygon[(i + 1) % n][0]), float(polygon[(i + 1) % n][1])
+        d = _point_to_segment_distance_m(lat, lon, a_lat, a_lon, b_lat, b_lon)
         if d < min_d:
             min_d = d
-        nxt = polygon[(i + 1) % n]
-        m_lat = (p_lat + float(nxt[0])) / 2.0
-        m_lon = (p_lon + float(nxt[1])) / 2.0
-        dm = haversine_m(lat, lon, m_lat, m_lon)
-        if dm < min_d:
-            min_d = dm
     return min_d
+
+
+def distance_to_geofence_m(lat: float, lon: float, gf: dict[str, Any]) -> float:
+    """Return 0.0 if inside/on geofence, else distance in metres outside its boundary."""
+    shape = gf.get("shape_type", "polygon")
+    if shape == "circle":
+        clat = gf.get("center_lat")
+        clon = gf.get("center_lon")
+        rad = gf.get("radius_m")
+        if clat is None or clon is None or rad is None:
+            return float("inf")
+        dist = haversine_m(lat, lon, float(clat), float(clon))
+        return max(0.0, dist - float(rad))
+    return distance_to_polygon_m(lat, lon, gf.get("polygon") or [])
 
 
 def segment_to_corridor_polygon(
@@ -125,7 +188,7 @@ def validate_polygon(polygon: Any) -> list[list[float]]:
 
 
 def point_in_geofence(lat: float, lon: float, gf: dict[str, Any]) -> bool:
-    """Check whether (lat, lon) is inside a polygon or circular geofence."""
+    """Check whether (lat, lon) is inside or on the boundary of a polygon or circle."""
     shape = gf.get("shape_type", "polygon")
     if shape == "circle":
         clat = gf.get("center_lat")
@@ -138,16 +201,96 @@ def point_in_geofence(lat: float, lon: float, gf: dict[str, Any]) -> bool:
 
 
 class GeofenceManager:
-    """Manages persistent polygon & circular geofences and real-time entry/exit/speed checks."""
+    """Manages persistent polygon & circular geofences with hysteresis and restart recovery."""
 
-    def __init__(self, db: DatabaseManager, speed_cooldown_s: float = 20.0) -> None:
+    def __init__(
+        self,
+        db: DatabaseManager,
+        speed_cooldown_s: float = 20.0,
+        hysteresis_m: float | None = None,
+        gps_loss_timeout_s: float | None = None,
+    ) -> None:
         self.db = db
         self.speed_cooldown_s = speed_cooldown_s
+        self.hysteresis_m = (
+            float(os.environ.get("FOGBLOCK_GEOFENCE_HYSTERESIS_M", "3.0"))
+            if hysteresis_m is None
+            else float(hysteresis_m)
+        )
+        self.gps_loss_timeout_s = (
+            float(os.environ.get("FOGBLOCK_GPS_LOSS_TIMEOUT_S", "0.0"))
+            if gps_loss_timeout_s is None
+            else float(gps_loss_timeout_s)
+        )
         self._lock = threading.RLock()
         self._truck_inside: dict[str, set[int]] = {}
         self._truck_had_gps: set[str] = set()
         self._truck_gps_lost_alerted: set[str] = set()
+        self._truck_last_valid_gps: dict[str, dict[str, Any]] = {}
         self._last_speed_alert: dict[tuple[str, int], float] = {}
+        self._load_persisted_state()
+
+    def _load_persisted_state(self) -> None:
+        """Restore truck geofence containment & GPS state from SQLite after restart."""
+        try:
+            with self.db.transaction() as conn:
+                rows = conn.execute(
+                    """
+                    SELECT truck_id, inside_json, had_gps, gps_lost_alerted,
+                           last_valid_lat, last_valid_lon, last_valid_at
+                    FROM truck_geofence_state
+                    """
+                ).fetchall()
+            for r in rows:
+                tid = r["truck_id"]
+                self._truck_inside[tid] = set(int(x) for x in json.loads(r["inside_json"] or "[]"))
+                if r["had_gps"]:
+                    self._truck_had_gps.add(tid)
+                if r["gps_lost_alerted"]:
+                    self._truck_gps_lost_alerted.add(tid)
+                if r["last_valid_lat"] is not None and r["last_valid_lon"] is not None:
+                    self._truck_last_valid_gps[tid] = {
+                        "latitude": float(r["last_valid_lat"]),
+                        "longitude": float(r["last_valid_lon"]),
+                        "received_at": r["last_valid_at"],
+                        "epoch": time.time(),
+                    }
+        except Exception:
+            pass
+
+    def _save_persisted_state(self, truck_id: str) -> None:
+        inside_list = sorted(list(self._truck_inside.get(truck_id, set())))
+        had_gps = 1 if truck_id in self._truck_had_gps else 0
+        lost_alerted = 1 if truck_id in self._truck_gps_lost_alerted else 0
+        last_gps = self._truck_last_valid_gps.get(truck_id) or {}
+        now_iso = utc_now_iso()
+        with self.db.transaction() as conn:
+            conn.execute(
+                """
+                INSERT INTO truck_geofence_state (
+                    truck_id, inside_json, had_gps, gps_lost_alerted,
+                    last_valid_lat, last_valid_lon, last_valid_at, updated_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                ON CONFLICT(truck_id) DO UPDATE SET
+                    inside_json = excluded.inside_json,
+                    had_gps = excluded.had_gps,
+                    gps_lost_alerted = excluded.gps_lost_alerted,
+                    last_valid_lat = excluded.last_valid_lat,
+                    last_valid_lon = excluded.last_valid_lon,
+                    last_valid_at = excluded.last_valid_at,
+                    updated_at = excluded.updated_at
+                """,
+                (
+                    truck_id,
+                    json.dumps(inside_list),
+                    had_gps,
+                    lost_alerted,
+                    last_gps.get("latitude"),
+                    last_gps.get("longitude"),
+                    last_gps.get("received_at"),
+                    now_iso,
+                ),
+            )
 
     def create_geofence(
         self,
@@ -311,8 +454,10 @@ class GeofenceManager:
         with self._lock:
             with self.db.transaction() as conn:
                 conn.execute("DELETE FROM geofences WHERE id = ?", (int(geofence_id),))
-            for inside_set in self._truck_inside.values():
-                inside_set.discard(int(geofence_id))
+            for tid, inside_set in self._truck_inside.items():
+                if int(geofence_id) in inside_set:
+                    inside_set.discard(int(geofence_id))
+                    self._save_persisted_state(tid)
 
     def reset_truck_state(self, truck_id: str) -> None:
         """Clear transition tracking for a truck (used when resetting Demo Mode)."""
@@ -320,68 +465,130 @@ class GeofenceManager:
             self._truck_inside.pop(truck_id, None)
             self._truck_had_gps.discard(truck_id)
             self._truck_gps_lost_alerted.discard(truck_id)
+            self._truck_last_valid_gps.pop(truck_id, None)
+            with self.db.transaction() as conn:
+                conn.execute("DELETE FROM truck_geofence_state WHERE truck_id = ?", (truck_id,))
+
+    def get_last_valid_gps(self, truck_id: str) -> dict[str, Any] | None:
+        """Return preserved last known valid GPS coordinates (for stale display only)."""
+        with self._lock:
+            rec = self._truck_last_valid_gps.get(truck_id)
+            return dict(rec) if rec else None
 
     def evaluate_truck(self, truck: dict[str, Any], data_source: str = "REAL") -> list[dict[str, Any]]:
-        """Check truck GPS against all active geofences. Returns triggered events."""
+        """Check truck GPS against all active geofences with hysteresis and GPS loss/recovery."""
         truck_id = str(truck["node_id"])
         geofences = [g for g in self.list_geofences() if g["active"]]
         now_iso = utc_now_iso()
+        now_epoch = time.time()
 
+        # Invalid or missing GPS: never use stale coordinates for geofence decisions
         if not truck.get("gps_fix") or not is_valid_gps_coord(truck.get("latitude"), truck.get("longitude")):
             with self._lock:
                 if geofences and truck_id in self._truck_had_gps and truck_id not in self._truck_gps_lost_alerted:
-                    self._truck_gps_lost_alerted.add(truck_id)
-                    msg = f"GPS LOST for {truck_id} while geofence monitoring is active."
-                    with self.db.transaction() as conn:
-                        conn.execute(
-                            """
-                            INSERT INTO alerts (source, node_id, severity, category, message, created_at, data_source)
-                            VALUES ('GEOFENCE', ?, 'WARNING', 'GPS_LOST_GEOFENCE', ?, ?, ?)
-                            """,
-                            (truck_id, msg, now_iso, data_source),
-                        )
-                    return [
-                        {
-                            "geofence_id": None,
-                            "geofence_name": "System Geofence Monitor",
-                            "zone_type": "System",
-                            "truck_id": truck_id,
-                            "event_type": "GPS_LOST_GEOFENCE",
-                            "severity": "WARNING",
-                            "message": msg,
-                            "data_source": data_source,
-                            "created_at": now_iso,
-                        }
-                    ]
+                    last_rec = self._truck_last_valid_gps.get(truck_id)
+                    elapsed = (now_epoch - last_rec["epoch"]) if last_rec else self.gps_loss_timeout_s
+                    if elapsed >= self.gps_loss_timeout_s:
+                        self._truck_gps_lost_alerted.add(truck_id)
+                        self._save_persisted_state(truck_id)
+                        msg = f"[{data_source}] GPS LOST for {truck_id} while geofence monitoring is active."
+                        with self.db.transaction() as conn:
+                            conn.execute(
+                                """
+                                INSERT INTO alerts (source, node_id, severity, category, message, created_at, data_source)
+                                VALUES ('GEOFENCE', ?, 'WARNING', 'GPS_LOST_GEOFENCE', ?, ?, ?)
+                                """,
+                                (truck_id, msg, now_iso, data_source),
+                            )
+                        return [
+                            {
+                                "geofence_id": None,
+                                "geofence_name": "System Geofence Monitor",
+                                "zone_type": "System",
+                                "truck_id": truck_id,
+                                "event_type": "GPS_LOST_GEOFENCE",
+                                "severity": "WARNING",
+                                "message": msg,
+                                "data_source": data_source,
+                                "created_at": now_iso,
+                            }
+                        ]
             return []
 
         lat = float(truck["latitude"])
         lon = float(truck["longitude"])
         speed = truck.get("speed_kmph")
         events: list[dict[str, Any]] = []
-        now_epoch = time.time()
 
         with self._lock:
+            was_gps_lost = truck_id in self._truck_gps_lost_alerted
             self._truck_had_gps.add(truck_id)
             self._truck_gps_lost_alerted.discard(truck_id)
+            self._truck_last_valid_gps[truck_id] = {
+                "latitude": lat,
+                "longitude": lon,
+                "received_at": now_iso,
+                "epoch": now_epoch,
+            }
+
+            if was_gps_lost:
+                rec_msg = f"[{data_source}] GPS RECOVERED for {truck_id} at ({lat:.6f}, {lon:.6f})."
+                with self.db.transaction() as conn:
+                    conn.execute(
+                        """
+                        INSERT INTO alerts (source, node_id, severity, category, message, created_at, data_source, latitude, longitude)
+                        VALUES ('GEOFENCE', ?, 'INFO', 'GPS_RECOVERED', ?, ?, ?, ?, ?)
+                        """,
+                        (truck_id, rec_msg, now_iso, data_source, lat, lon),
+                    )
+                events.append(
+                    {
+                        "geofence_id": None,
+                        "geofence_name": "System Geofence Monitor",
+                        "zone_type": "System",
+                        "truck_id": truck_id,
+                        "event_type": "GPS_RECOVERED",
+                        "severity": "INFO",
+                        "latitude": lat,
+                        "longitude": lon,
+                        "message": rec_msg,
+                        "data_source": data_source,
+                        "created_at": now_iso,
+                    }
+                )
+
             prev_inside = self._truck_inside.setdefault(truck_id, set())
             current_inside: set[int] = set()
 
             for gf in geofences:
                 gid = int(gf["id"])
-                inside = point_in_geofence(lat, lon, gf)
-                if inside:
+                was_inside = gid in prev_inside
+                in_zone = point_in_geofence(lat, lon, gf)
+
+                # Hysteresis: if already inside, stay inside until outside by >= hysteresis_m
+                if was_inside and not in_zone and self.hysteresis_m > 0:
+                    if distance_to_geofence_m(lat, lon, gf) < self.hysteresis_m:
+                        in_zone = True
+
+                if in_zone:
                     current_inside.add(gid)
 
-                was_inside = gid in prev_inside
                 zone_type = gf["zone_type"]
 
                 # State transition: ENTER
-                if inside and not was_inside:
+                if in_zone and not was_inside:
                     is_restricted = zone_type in ("Restricted Zone", "No-Entry Zone")
                     is_warning = zone_type in ("Warning Zone", "Dangerous Slope Zone")
                     ev_type = "RESTRICTED_ZONE_ENTRY" if is_restricted else "GEOFENCE_ENTER"
-                    sev = "CRITICAL" if is_restricted else ("WARNING" if is_warning else "INFO")
+                    if is_restricted:
+                        sev = "CRITICAL"
+                    elif is_warning:
+                        sev = "WARNING"
+                    elif zone_type == "Safe Zone":
+                        sev = "INFO"
+                    else:
+                        sev = gf["severity"]
+
                     msg = (
                         f"[{data_source}] Truck {truck_id} entered {zone_type} '{gf['name']}' "
                         f"at ({lat:.6f}, {lon:.6f})."
@@ -404,7 +611,7 @@ class GeofenceManager:
                     )
 
                 # State transition: EXIT
-                elif not inside and was_inside:
+                elif not in_zone and was_inside:
                     is_exit_boundary = zone_type in ("Exit Boundary", "Safe Zone")
                     sev = "WARNING" if is_exit_boundary else "INFO"
                     msg = f"[{data_source}] Truck {truck_id} exited {zone_type} '{gf['name']}' at ({lat:.6f}, {lon:.6f})."
@@ -426,7 +633,7 @@ class GeofenceManager:
                     )
 
                 # Speed-Limit Zone check while inside (with cooldown)
-                if inside and zone_type == "Speed-Limit Zone" and gf.get("speed_limit_kmph") and speed is not None:
+                if in_zone and zone_type == "Speed-Limit Zone" and gf.get("speed_limit_kmph") and speed is not None:
                     limit = float(gf["speed_limit_kmph"])
                     if float(speed) > limit:
                         last_t = self._last_speed_alert.get((truck_id, gid), 0.0)
@@ -457,6 +664,7 @@ class GeofenceManager:
                             )
 
             self._truck_inside[truck_id] = current_inside
+            self._save_persisted_state(truck_id)
 
         return events
 
@@ -516,6 +724,5 @@ class GeofenceManager:
         return [dict(r) for r in rows]
 
     def get_inside_map(self) -> dict[str, list[int]]:
-        """Return {truck_id: [geofence_id, ...]} for all currently tracked trucks."""
         with self._lock:
             return {tid: sorted(list(gids)) for tid, gids in self._truck_inside.items()}

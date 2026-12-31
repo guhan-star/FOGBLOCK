@@ -187,6 +187,19 @@ input, select, textarea, .input-ctrl {
 .clickable-row { cursor: pointer; }
 .clickable-row:hover { background: rgba(56, 189, 248, 0.08); }
 
+.hw-diagram-img {
+  width: 100%; height: auto; border-radius: 8px; border: 1px solid var(--border);
+  cursor: zoom-in; display: block;
+}
+.diagram-modal {
+  position: fixed; inset: 0; background: rgba(0, 0, 0, 0.85); z-index: 10000;
+  display: flex; align-items: center; justify-content: center; padding: 24px;
+}
+.diagram-modal-inner {
+  background: var(--bg-panel); border: 1px solid var(--cyan); border-radius: 12px;
+  padding: 16px; max-width: 1280px; width: 100%; max-height: 92vh; overflow-y: auto;
+}
+
 .banner-warn {
   margin-top: 8px; padding: 8px 12px; border-radius: 6px; font-size: 0.8rem; font-weight: 600;
   background: rgba(234, 179, 8, 0.14); border: 1px solid var(--yellow); color: #fde047;

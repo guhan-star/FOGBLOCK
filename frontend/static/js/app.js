@@ -392,12 +392,18 @@ function renderSelectedTruckMapPanel(snap) {
     return;
   }
 
-  const srcBadge = t.is_demo ? `<span class="badge badge-info">DEMO</span>` : `<span class="badge badge-normal">REAL</span>`;
+  const srcBadge = t.is_demo ? `<span class="badge badge-info">DEMO TRUCK</span>` : `<span class="badge badge-normal">REAL TRUCK</span>`;
   const gpsOk = Boolean(t.gps_fix && FogMap.isValidCoord(t.latitude, t.longitude));
+  const stale = t.last_valid_gps;
+  const coordsText = gpsOk
+    ? `${Number(t.latitude).toFixed(6)}, ${Number(t.longitude).toFixed(6)}`
+    : stale
+      ? `${Number(stale.latitude).toFixed(6)}, ${Number(stale.longitude).toFixed(6)} <span class="badge badge-warning">STALE</span>`
+      : "Unavailable";
   el.innerHTML = `
     <div class="kv-item"><div class="kv-label">Truck ID</div><div class="kv-val">${esc(t.node_id)} ${srcBadge}</div></div>
     <div class="kv-item"><div class="kv-label">GPS Status</div><div class="kv-val">${gpsOk ? '<span class="badge badge-online">VALID FIX</span>' : '<span class="badge badge-critical">GPS LOST</span>'}</div></div>
-    <div class="kv-item"><div class="kv-label">Coordinates</div><div class="kv-val">${gpsOk ? `${Number(t.latitude).toFixed(6)}, ${Number(t.longitude).toFixed(6)}` : "Unavailable"}</div></div>
+    <div class="kv-item"><div class="kv-label">Coordinates</div><div class="kv-val">${coordsText}</div></div>
     <div class="kv-item"><div class="kv-label">Speed</div><div class="kv-val">${t.speed_kmph != null ? Number(t.speed_kmph).toFixed(1) + " km/h" : "N/A"}</div></div>
     <div class="kv-item"><div class="kv-label">Safety Status</div><div class="kv-val"><span class="${badgeClass(t.status)}">${esc(t.status)}</span></div></div>
     <div class="kv-item"><div class="kv-label">Updated</div><div class="kv-val">${esc((t.received_at || "").slice(11, 19))}</div></div>
@@ -510,31 +516,26 @@ window.resetDemoSim = async () => {
 window.runDemoScenario = async (scenario) => {
   await setOperatingMode(true);
   const scenarios = {
-    enter_safe: [11.6643, 78.1460, 22, true],
-    approach_warning: [11.6649, 78.1466, 26, true],
-    enter_restricted: [11.6655, 78.1472, 18, true],
-    leave_boundary: [11.6675, 78.1495, 30, true],
-    return_safe: [11.6643, 78.1460, 20, true],
-    gps_lost: [11.6643, 78.1460, 0, false],
+    enter_safe: [11.6643, 78.1460, 22, true, "Truck entered Safe Zone"],
+    approach_warning: [11.6649, 78.1466, 26, true, "Truck entered Warning Zone"],
+    enter_restricted: [11.6655, 78.1472, 18, true, "Truck entered Restricted Zone (CRITICAL)"],
+    leave_boundary: [11.6675, 78.1495, 30, true, "Truck left Exit Boundary"],
+    return_safe: [11.6643, 78.1460, 20, true, "Truck returned to Safe Zone"],
+    gps_lost: [11.6643, 78.1460, 0, false, "Simulated GPS Loss"],
+    recover_gps: [11.6643, 78.1460, 20, true, "GPS Recovered — Geofence monitoring resumed"],
   };
   const pt = scenarios[scenario];
   if (!pt) return;
   await moveDemoTruck(pt[0], pt[1], pt[2], pt[3]);
-  showToast(`Executed demo scenario: ${scenario}`);
+  showToast(`Demo: ${pt[4]}`);
 };
 
 window.setupDemoZones = async () => {
-  const zones = [
-    { name: "Demo Safe Zone", zone_type: "Safe Zone", severity: "INFO", shape_type: "circle", center_lat: 11.6643, center_lon: 78.1460, radius_m: 60 },
-    { name: "Demo Warning Zone", zone_type: "Warning Zone", severity: "WARNING", shape_type: "circle", center_lat: 11.6649, center_lon: 78.1466, radius_m: 45 },
-    { name: "Demo Restricted Zone", zone_type: "Restricted Zone", severity: "CRITICAL", shape_type: "circle", center_lat: 11.6655, center_lon: 78.1472, radius_m: 45 },
-    { name: "Demo Exit Boundary", zone_type: "Exit Boundary", severity: "WARNING", shape_type: "circle", center_lat: 11.6648, center_lon: 78.1465, radius_m: 220 },
-  ];
   try {
-    for (const z of zones) {
-      await apiCall("/geofences", "POST", z);
-    }
-    showToast("Created 4 demo geofence zones (Safe, Warning, Restricted, Exit Boundary).");
+    const res = await apiCall("/demo/zones", "POST", {});
+    const cCount = (res.created || []).length;
+    const sCount = (res.skipped || []).length;
+    showToast(`Demo zones ready (${cCount} created, ${sCount} already existed).`);
   } catch (err) {
     showToast(`Error: ${err.message}`);
   }
@@ -592,6 +593,20 @@ window.ackAlert = async (id) => {
   } catch (err) {
     showToast(`Error: ${err.message}`);
   }
+};
+
+window.openDiagramModal = (src, title) => {
+  const modal = document.getElementById("diagram-modal");
+  const img = document.getElementById("diagram-modal-img");
+  const ttl = document.getElementById("diagram-modal-title");
+  if (!modal || !img) return;
+  img.src = src;
+  if (ttl) ttl.textContent = title || "Hardware Diagram";
+  modal.classList.remove("hidden");
+};
+
+window.closeDiagramModal = () => {
+  document.getElementById("diagram-modal")?.classList.add("hidden");
 };
 
 document.addEventListener("DOMContentLoaded", () => {

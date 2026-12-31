@@ -11,7 +11,7 @@ from functools import wraps
 from pathlib import Path
 from typing import Any, Callable
 
-from flask import Flask, Response, jsonify, render_template, request
+from flask import Flask, Response, jsonify, render_template, request, send_from_directory
 from flask_socketio import SocketIO
 
 from backend.alert_manager import AlertManager
@@ -126,7 +126,7 @@ def create_app(
 
         # Build real truck movement trails from SQLite history (valid GPS only)
         truck_trails: dict[str, list[list[float]]] = {}
-        for nid in trucks.keys():
+        for nid, t_rec in trucks.items():
             hist = db.get_recent_truck_readings(limit=40, node_id=nid)
             pts = [
                 [float(r["latitude"]), float(r["longitude"])]
@@ -134,6 +134,10 @@ def create_app(
                 if r.get("gps_fix") and is_valid_gps_coord(r.get("latitude"), r.get("longitude"))
             ]
             truck_trails[nid] = pts
+            if not t_rec.get("gps_fix"):
+                last_valid = geofence_manager.get_last_valid_gps(nid)
+                if last_valid:
+                    t_rec["last_valid_gps"] = last_valid
 
         return {
             "ok": True,
@@ -191,6 +195,11 @@ def create_app(
     def index():
         return render_template("index.html")
 
+    @app.get("/docs/hardware/diagrams/<path:filename>")
+    def serve_hardware_diagram(filename: str):
+        diagrams_dir = ROOT_DIR / "docs" / "hardware" / "diagrams"
+        return send_from_directory(str(diagrams_dir), filename)
+
     @app.get("/health")
     def health():
         trucks = processor.get_latest_trucks()
@@ -234,7 +243,8 @@ def create_app(
             )
             normalized["current_block_id"] = current_block_id
             processor.set_truck_current_block(normalized["node_id"], current_block_id)
-            geofence_events = geofence_manager.evaluate_truck(normalized)
+
+        geofence_events = geofence_manager.evaluate_truck(normalized, data_source="REAL")
 
         reading_id = db.insert_truck_reading(normalized)
         truck_alerts = alert_manager.evaluate_truck(normalized, persist=True)
@@ -582,6 +592,28 @@ def create_app(
         geofence_manager.reset_truck_state("DEMO-TRUCK-01")
         _emit_snapshot()
         return jsonify({"ok": True, "demo": demo_state}), 200
+
+    @app.post("/demo/zones")
+    @require_auth
+    def create_demo_zones():
+        """Idempotently create the 4 demonstration geofence zones without duplicates."""
+        existing_names = {g["name"].strip().lower() for g in geofence_manager.list_geofences()}
+        templates = [
+            {"name": "Demo Safe Zone", "zone_type": "Safe Zone", "severity": "INFO", "shape_type": "circle", "center_lat": 11.6643, "center_lon": 78.1460, "radius_m": 60.0},
+            {"name": "Demo Warning Zone", "zone_type": "Warning Zone", "severity": "WARNING", "shape_type": "circle", "center_lat": 11.6649, "center_lon": 78.1466, "radius_m": 45.0},
+            {"name": "Demo Restricted Zone", "zone_type": "Restricted Zone", "severity": "CRITICAL", "shape_type": "circle", "center_lat": 11.6655, "center_lon": 78.1472, "radius_m": 45.0},
+            {"name": "Demo Exit Boundary", "zone_type": "Exit Boundary", "severity": "WARNING", "shape_type": "circle", "center_lat": 11.6648, "center_lon": 78.1465, "radius_m": 220.0},
+        ]
+        created: list[dict[str, Any]] = []
+        skipped: list[str] = []
+        for tpl in templates:
+            if tpl["name"].lower() in existing_names:
+                skipped.append(tpl["name"])
+            else:
+                created.append(geofence_manager.create_geofence(**tpl))
+        if created:
+            _emit_snapshot()
+        return jsonify({"ok": True, "created": created, "skipped": skipped}), 200
 
     @app.delete("/geofences/<int:geofence_id>")
     @require_auth

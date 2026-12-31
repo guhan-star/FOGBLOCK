@@ -143,6 +143,17 @@ CREATE TABLE IF NOT EXISTS geofence_events (
 CREATE INDEX IF NOT EXISTS idx_geofence_events_time
     ON geofence_events (id DESC);
 
+CREATE TABLE IF NOT EXISTS truck_geofence_state (
+    truck_id TEXT PRIMARY KEY,
+    inside_json TEXT NOT NULL DEFAULT '[]',
+    had_gps INTEGER NOT NULL DEFAULT 0,
+    gps_lost_alerted INTEGER NOT NULL DEFAULT 0,
+    last_valid_lat REAL,
+    last_valid_lon REAL,
+    last_valid_at TEXT,
+    updated_at TEXT NOT NULL
+);
+
 CREATE TABLE IF NOT EXISTS alerts (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     source TEXT NOT NULL,

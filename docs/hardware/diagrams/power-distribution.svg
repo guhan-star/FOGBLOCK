@@ -1,0 +1,79 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1100 640" font-family="Segoe UI, Arial, sans-serif">
+  <rect width="1100" height="640" fill="#0b0f17" rx="12"/>
+  <text x="30" y="38" fill="#f8fafc" font-size="22" font-weight="700">FOGBLOCK — Power Distribution, Grounding &amp; Protection</text>
+  <text x="30" y="60" fill="#94a3b8" font-size="13">5V &amp; 3.3V Rail Separation · Common Ground · Decoupling Capacitors (Verify Values) · HC-SR04 5V→3.3V Divider</text>
+
+  <!-- 5V USB / Regulated Supply -->
+  <rect x="40" y="110" width="210" height="120" rx="10" fill="#161f30" stroke="#ef4444" stroke-width="2.5"/>
+  <text x="145" y="145" text-anchor="middle" fill="#fca5a5" font-size="15" font-weight="800">5V USB / Regulated</text>
+  <text x="145" y="168" text-anchor="middle" fill="#cbd5e1" font-size="12">Primary Power Input</text>
+  <text x="145" y="192" text-anchor="middle" fill="#94a3b8" font-size="11">5V VBUS / VIN &amp; GND</text>
+
+  <!-- ESP32 Onboard 3.3V Regulator -->
+  <rect x="330" y="110" width="240" height="120" rx="10" fill="#161f30" stroke="#38bdf8" stroke-width="2.5"/>
+  <text x="450" y="145" text-anchor="middle" fill="#f8fafc" font-size="15" font-weight="800">ESP32 Board</text>
+  <text x="450" y="168" text-anchor="middle" fill="#38bdf8" font-size="12">Onboard 5V → 3.3V LDO</text>
+  <text x="450" y="192" text-anchor="middle" fill="#94a3b8" font-size="11">GPIO Logic Max: 3.3V</text>
+
+  <!-- 5V Rail Bus -->
+  <line x1="250" y1="140" x2="1030" y2="140" stroke="#ef4444" stroke-width="3.5"/>
+  <text x="640" y="130" fill="#ef4444" font-size="12" font-weight="700">5V POWER RAIL (VIN / HC-SR04 VCC)</text>
+  <circle cx="330" cy="140" r="5" fill="#ef4444"/>
+
+  <!-- 3.3V Rail Bus -->
+  <polyline points="450,230 450,310 1030,310" fill="none" stroke="#f97316" stroke-width="3.5"/>
+  <text x="640" y="300" fill="#f97316" font-size="12" font-weight="700">3.3V REGULATED RAIL (ESP32 3V3 → Sensors)</text>
+
+  <!-- Common GND Rail Bus -->
+  <line x1="145" y1="230" x2="145" y2="550" stroke="#94a3b8" stroke-width="3.5"/>
+  <line x1="145" y1="550" x2="1030" y2="550" stroke="#94a3b8" stroke-width="3.5"/>
+  <line x1="450" y1="230" x2="450" y2="550" stroke="#94a3b8" stroke-width="2.5"/>
+  <circle cx="450" cy="550" r="5" fill="#94a3b8"/>
+  <text x="580" y="575" fill="#cbd5e1" font-size="13" font-weight="700">COMMON GROUND (GND) — All Modules Tied Together</text>
+
+  <!-- Stabilization Capacitor near ESP32 -->
+  <g transform="translate(290, 140)">
+    <line x1="0" y1="0" x2="0" y2="50" stroke="#ef4444" stroke-width="2"/>
+    <text x="-14" y="42" fill="#fca5a5" font-size="13" font-weight="700">+</text>
+    <line x1="-14" y1="50" x2="14" y2="50" stroke="#e2e8f0" stroke-width="3"/>
+    <path d="M -14 64 Q 0 56 14 64" fill="none" stroke="#94a3b8" stroke-width="3"/>
+    <text x="-14" y="74" fill="#94a3b8" font-size="13" font-weight="700">−</text>
+    <line x1="0" y1="62" x2="0" y2="410" stroke="#94a3b8" stroke-width="2"/>
+    <circle cx="0" cy="0" r="4" fill="#ef4444"/><circle cx="0" cy="410" r="4" fill="#94a3b8"/>
+    <text x="-75" y="105" fill="#94a3b8" font-size="10">Bulk Cap</text>
+    <text x="-75" y="118" fill="#64748b" font-size="9">(Verify Value)</text>
+  </g>
+
+  <!-- 3.3V Decoupling Capacitor near Sensors -->
+  <g transform="translate(530, 310)">
+    <line x1="0" y1="0" x2="0" y2="45" stroke="#f97316" stroke-width="2"/>
+    <text x="-14" y="38" fill="#fdba74" font-size="12" font-weight="700">+</text>
+    <line x1="-12" y1="45" x2="12" y2="45" stroke="#e2e8f0" stroke-width="3"/>
+    <path d="M -12 58 Q 0 50 12 58" fill="none" stroke="#94a3b8" stroke-width="3"/>
+    <text x="-14" y="68" fill="#94a3b8" font-size="12" font-weight="700">−</text>
+    <line x1="0" y1="56" x2="0" y2="240" stroke="#94a3b8" stroke-width="2"/>
+    <circle cx="0" cy="0" r="4" fill="#f97316"/><circle cx="0" cy="240" r="4" fill="#94a3b8"/>
+    <text x="16" y="55" fill="#94a3b8" font-size="10">3.3V Stabilization Cap</text>
+    <text x="16" y="68" fill="#64748b" font-size="9">(Observe Polarity)</text>
+  </g>
+
+  <!-- 5V Sensor Block: HC-SR04 + Voltage Divider -->
+  <rect x="750" y="165" width="290" height="115" rx="10" fill="#111827" stroke="#ef4444" stroke-width="2"/>
+  <text x="895" y="190" text-anchor="middle" fill="#f8fafc" font-size="13" font-weight="700">HC-SR04 (5V Module)</text>
+  <text x="895" y="210" text-anchor="middle" fill="#fca5a5" font-size="11">ECHO 5V → 1kΩ / 2kΩ Divider → 3.33V</text>
+  <text x="895" y="232" text-anchor="middle" fill="#fde047" font-size="11">Safe for ESP32 GPIO 18</text>
+  <line x1="895" y1="140" x2="895" y2="165" stroke="#ef4444" stroke-width="2.5"/>
+  <circle cx="895" cy="140" r="4.5" fill="#ef4444"/>
+
+  <!-- 3.3V Sensor Group -->
+  <rect x="650" y="345" width="390" height="165" rx="10" fill="#111827" stroke="#f97316" stroke-width="2"/>
+  <text x="845" y="372" text-anchor="middle" fill="#f8fafc" font-size="14" font-weight="700">3.3V Compatible Sensors</text>
+  <text x="845" y="398" text-anchor="middle" fill="#cbd5e1" font-size="12">Truck: NEO-6M GPS · MPU6050 · SSD1306 OLED</text>
+  <text x="845" y="422" text-anchor="middle" fill="#cbd5e1" font-size="12">Roadside: DHT22 (10kΩ Pull-up) · LDR Module (AO ≤ 3.3V)</text>
+  <text x="845" y="452" text-anchor="middle" fill="#fde047" font-size="11">SAFETY: Never feed 5V signals directly into ESP32 GPIOs</text>
+  <text x="845" y="476" text-anchor="middle" fill="#94a3b8" font-size="11">Status &amp; White LEDs: Individual 330Ω current-limiting resistors</text>
+  <line x1="845" y1="310" x2="845" y2="345" stroke="#f97316" stroke-width="2.5"/>
+  <circle cx="845" cy="310" r="4.5" fill="#f97316"/>
+  <line x1="845" y1="510" x2="845" y2="550" stroke="#94a3b8" stroke-width="2.5"/>
+  <circle cx="845" cy="550" r="4.5" fill="#94a3b8"/>
+</svg>
